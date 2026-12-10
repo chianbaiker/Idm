@@ -188,6 +188,8 @@ function normalize(d){
  const firstCar=()=>out.cars[0]?out.cars[0].id:'';
  out.cars.forEach(c=>{
   if(!Array.isArray(c.expCats))c.expCats=[];
+  if(c.maintKm===''||c.maintKm==null)c.maintKm='';
+  if(c.maintKmDone===''||c.maintKmDone==null)c.maintKmDone='';
   if(c.card&&!cds.includes(c.card))c.card='';   // 指向已删除油卡的绑定清掉
  });
  out.cards.forEach(c=>{c.rc=(c.rc||[]).filter(r=>r&&r.id);
@@ -230,10 +232,19 @@ function stTag(l){                                   // 距离天数 → 彩色�
  if(l===0)return '<span class="tag to">今天到期</span>';
  return l<=AHEAD?'<span class="tag to">'+l+' 天后到期</span>':''}
 const life=(f,c)=>c[f]?stTag(dayDiff(today(),dueOf(f,c))):'';
+function lastKmOf(c,done){return D.fuels.filter(x=>x.car===c.id).reduce((m,x)=>{const v=n(x.km);return v!=null&&v>m?v:m},done!=null?done:0)}
+function maintKmTag(c){                              // 里程保养提醒
+ const next=n(c.maintKm),done=n(c.maintKmDone);
+ if(next==null)return '';
+ const lastKm=lastKmOf(c,done);
+ const left=Math.round(next-lastKm);
+ if(left<=0)return '<span class="tag tr">已超 '+(-left)+' 公里</span>';
+ return left<=500?'<span class="tag to">剩 '+left+' 公里</span>':''}
 function foldSum(c){                                 // 车辆折叠时的状态小结
  const p=[];
  [['保险','insure'],['保养','maintDate']].forEach(([lb,f])=>{if(c[f])p.push(stTag(dayDiff(today(),dueOf(f,c))))});
  if(c.inspect)p.push(stTag(dayDiff(today(),c.inspect)));
+ const mk=maintKmTag(c);if(mk)p.push(mk);
  return p.filter(Boolean).length?'<div class="sub tags">'+p.join(' ')+'</div>':''}
 function allAlerts(){
  const t=today(),out=[];
@@ -245,7 +256,13 @@ function allAlerts(){
    if(l==null||l>AHEAD)return;
    out.push({k:'c_'+c.id+'_'+f,txt:(c.name||'车辆')+' · '+nm+(BUY[f]?'(满1年)':'')+(l<0?'已过期 '+(-l)+' 天':l===0?'今天到期':l+' 天后到期'),
     act:l<0?'tr':'to',go:()=>editCar(c.id)});
-  })});
+  });
+
+ D.cars.forEach(c=>{const mk=maintKmTag(c);if(!mk)return;
+  const done=n(c.maintKmDone),next=n(c.maintKm);
+  const leftKm=Math.round(next-lastKmOf(c,done));
+  out.push({k:'c_'+c.id+'_mkm',txt:(c.name||'车辆')+' · 保养里程'+(leftKm<=0?'已超 '+(-leftKm)+' 公里':'还差 '+leftKm+' 公里')+'（目标 '+num(next,0)+' 公里）',
+   act:mk.includes('超')?'tr':'to',go:()=>editCar(c.id)})})});
  D.cards.forEach(c=>{const b=currentBal(c.id),low=n(c.low);
   if(b!=null&&low!=null&&b<low)out.push({k:'k_'+c.id,txt:'油卡「'+c.name+'」余额 '+num(b,2)+' 元，低于 '+num(low,2)+' 元',act:'tr',go:()=>editCard(c.id)})});
  return out}
@@ -344,6 +361,7 @@ function cars(){
  if(!D.cars.length)return h+'<div class="card empty">还没有车辆，点右上角「＋ 添加车辆」</div>';
  D.cars.forEach(c=>{
   const o=UI.carOpen[c.id]!==false,k=cardOf(c.id),b=k?currentBal(k.id):null;
+  const kmMax=D.fuels.filter(x=>x.car===c.id).reduce((m,x)=>{const v=n(x.km);return v!=null&&v>m?v:m},0);
   h+='<div class="card tight"><div class="row foldhd" data-fold="car" data-key="'+c.id+'">'+
    '<div class="m" style="min-width:0"><div class="t fmname">'+esc(c.name||'车辆')+' <span class="fmplate">'+esc(c.plate||'未填车牌')+'</span></div>'+(o?'':foldSum(c))+'</div>'+
    '<div class="r fmright"><button class="btn xs" data-ui="carEdit" data-id="'+c.id+'">编辑</button><span class="ar">'+(o?'▴':'▾')+'</span></div></div>';
@@ -352,7 +370,9 @@ function cars(){
    kv('📄 保险'+(c.insurer?'（'+esc(c.insurer)+'）':''),c.insure?esc(dueOf('insure',c)):'—',life('insure',c))+
    kv('🔍 审车到期',c.inspect?esc(c.inspect):'—',life('inspect',c))+
    kv('🔧 保养到期',c.maintDate?esc(dueOf('maintDate',c)):'—',life('maintDate',c))+
-   kv('🛠 保养里程数',c.maintKm?num(c.maintKm,0)+' 公里':'—')+
+   kv('🛠 上次保养公里数',c.maintKmDone?num(c.maintKmDone,0)+' 公里':'—')+
+   kv('🛠 下次保养里程数',c.maintKm?num(c.maintKm,0)+' 公里':'—',maintKmTag(c))+
+   kv('🔢 当前里程',kmMax?num(kmMax,0)+' 公里':'—')+
    kv('💳 绑定油卡',k?esc(k.name)+' · 余额 '+num(b,2)+' 元':'未绑定')+
    '<button class="btn sm dan" style="width:100%;margin-top:9px" data-ui="carDel" data-id="'+c.id+'">🗑 删除此车</button></div>'});
  return h}
@@ -370,17 +390,34 @@ function editCar(id){
   f('保险购买日期','c_id',c.insure,'date')+'<div class="hint">'+dueHint(c.insure,'保险')+'</div>'+
   f('审车到期日期','c_ck',c.inspect,'date')+
   f('保养购买日期','c_md',c.maintDate,'date')+'<div class="hint">'+dueHint(c.maintDate,'保养')+'</div>'+
-  f('保养里程数','c_km',c.maintKm,'number','如 38000','公里')+
+  f('上次保养公里数','c_kmdone',c.maintKmDone,'number','保养时仪表读数','公里')+
+  '<label>保养间隔</label><div class="chips" id="c_kmint">'+
+   [5000,6000,10000].map(function(k){return '<button type="button" class="chip" data-k="'+k+'" data-ui="carKmInt">'+k+' 公里</button>'}).join('')+
+   '</div>'+
+  f('下次保养里程数','c_km',c.maintKm,'number','上次保养 + 保养间隔','公里')+
+  '<div class="hint" id="c_km_hint"></div>'+
   sel('绑定油卡','c_card',[{v:'',t:'不绑定'}].concat(cardOpts()),c.card)+
   '<div class="act"><button class="btn pri" data-ui="carSave">保存</button></div>'+
-  (id?'<div style="height:10px"></div><button class="btn dan" style="width:100%" data-ui="carDel" data-id="'+id+'">🗑 删除此车</button>':''))}
+  (id?'<div style="height:10px"></div><button class="btn dan" style="width:100%" data-ui="carDel" data-id="'+id+'">🗑 删除此车</button>':''));
+ const kmDone=document.getElementById('c_kmdone'),kmNext=document.getElementById('c_km');
+ const paintInt=()=>{document.querySelectorAll('#c_kmint .chip').forEach(function(btn){
+  btn.classList.toggle('on',n(kmNext.value)!=null&&n(kmDone.value)!=null&&(n(kmNext.value)-n(kmDone.value))===+btn.dataset.k)})};
+ const kmHint=()=>{const el=document.getElementById('c_km_hint');if(!el)return;
+  const d=n(kmDone.value),x=n(kmNext.value);
+  if(d!=null&&x!=null&&x>d)el.innerHTML='距离下次保养还有 <b>'+num(x-d,0)+' 公里</b>（可填「上次保养 + 保养间隔」，如 5000）';
+  else if(d!=null&&x!=null&&x<=d)el.innerHTML='⚠️ 下次保养里程不大于上次保养里程，请检查';
+  else el.textContent='填了上次保养公里数后，这里会算出还差多少公里保养'};
+ function applyInt(k){const d=n(kmDone.value);if(d==null){toast('请先填写上次保养公里数');return}
+  kmNext.value=String(d+k);form.maintInt=k;kmHint();paintInt()}
+ if(kmDone&&kmNext){kmDone.oninput=kmNext.oninput=function(){kmHint();paintInt()};kmHint();paintInt()}
+ window.applyInt=applyInt; form.maintInt=(function(){const d=n(kmDone.value),x=n(kmNext.value);return d!=null&&x!=null&&x>d?x-d:null})();}
 function dueHint(v,lb){if(!v)return '填'+lb+'购买日期后，这里会显示下次到期日';
  const d=dueOf('x',{x:v});if(!d)return '';return lb+'满 1 年，<b>'+d+'</b> 到期，到期前 '+AHEAD+' 天首页提醒'}
 function saveCar(){
  const id=form&&form.id,c=id?car(id):{id:uid(),expCats:[]};if(id&&!c){toast('车辆不存在');return}
  const nm=V('c_name');if(!nm){toast('请填写车辆名称');return}
  Object.assign(c,{name:nm,plate:V('c_plate'),insurer:V('c_ins'),insure:V('c_id'),inspect:V('c_ck'),
-  maintDate:V('c_md'),maintKm:V('c_km'),card:V('c_card')});
+  maintDate:V('c_md'),maintKmDone:V('c_kmdone'),maintKm:V('c_km'),card:V('c_card')});
  if(!id){UI.carOpen[c.id]=true;D.cars.push(c)}
  save();closeSheet();render();toast('已保存')}
 function delCar(id){
@@ -484,6 +521,7 @@ function editFuel(id){ if(id&&!D.fuels.some(f=>f.id===id)){toast('记录不存�
  openSheet('<h2>'+(id?'编辑加油记录':'记一笔加油')+'</h2>'+
   f('日期','u_date',x.date,'date')+sel('车辆','u_car',carOpts(),x.car)+
   f('加油量','u_l',x.liter,'number','如 45.5','升')+f('油价','u_p',x.price,'number','如 7.62','元/升')+
+  '<div class="chips" id="u_oil" style="margin-top:6px"></div><div class="sub" id="u_oilt" style="margin-top:4px"></div>'+
   '<div class="hint">本次支付金额 = 加油量 × 油价，油卡余额 = 油卡余额 − 本次支付金额，均为自动计算。</div>'+
   '<div class="row"><div class="m"><div class="t">本次支付金额</div></div><div class="r" id="u_pay" style="color:var(--blue);font-size:17px">—</div></div>'+
   '<div class="row"><div class="m"><div class="t">加油后油卡余额</div></div><div class="r" id="u_prev" style="color:var(--green);font-size:17px">—</div></div>'+
@@ -493,6 +531,7 @@ function editFuel(id){ if(id&&!D.fuels.some(f=>f.id===id)){toast('记录不存�
   (id?'<div style="height:10px"></div><button class="btn dan" style="width:100%" data-ui="fuelDel" data-id="'+id+'">🗑 删除这笔加油</button>':''));
  ['u_l','u_p','u_cd'].forEach(i=>{const e=document.getElementById(i);if(e)e.oninput=e.onchange=autoFuel});
  const z=document.getElementById('u_pay0');if(z)z.oninput=()=>{form.payMan=true;autoFuel()};
+ fillOilPrice();fetchOilPrice();
  autoFuel();
 }
 function autoFuel(){
@@ -686,7 +725,7 @@ function doImportGo(){
 }
 function seedDemo(){
  const c={id:uid(),name:'公司公务车',plate:'陕K·A12345',insurer:'人保财险',
-  insure:addDays(today(),-20),inspect:addDays(today(),40),maintDate:addDays(today(),-355),maintKm:38000,expCats:[]};
+  insure:addDays(today(),-20),inspect:addDays(today(),40),maintDate:addDays(today(),-355),maintKmDone:33000,maintKm:38000,expCats:[]};
  const k={id:uid(),name:'主油卡',car:c.id,init:2000,low:300,rc:[{id:uid(),date:today(),amt:2000,note:'充值'}]};
  c.card=k.id;
  D=normalize({cars:[c],cards:[k],
@@ -837,10 +876,59 @@ function render(){
  if(UI.tab==='mine'){try{syncInner()}catch(e){}}
 }
 /* 全部交互统一走 data-ui 事件委托 */
+const OIL_APIS=[
+ {u:'https://v2.xxapi.cn/api/oilPrice',p:d=>{const r=(d.data||[]).find(x=>/陕西/.test(x.regionName||''));return r?{p92:r.n92,p95:r.n95,date:r.date}:null}},
+ {u:'https://api.ruseo.cn/api/oilprice',p:d=>{const r=(d.data||[]).find(x=>/陕西/.test(x.regionName||x.province||''));return r?{p92:r.n92,p95:r.n95,date:r.date}:null}},
+ {u:'https://v1.apizero.cn/api/oil-price',o:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({province:'陕西'})},
+  p:d=>{const r=(d.data&&d.data.data)||{};const k=Object.keys(r).sort()[0],x=r[k]||{};return n(x['92'])>0?{p92:x['92'],p95:x['95'],date:d.date||''}:null}}
+];
+const OIL_FALLBACK={date:'2026-11-27',p92:7.90,p95:8.35,p0:7.75,p98:9.54,src:'陕西中北部价区最高零售价，11-27起执行'};
+const OIL_KEY='oilPriceCache';
+function oilCacheGet(){try{return Object.assign({},OIL_FALLBACK,JSON.parse(LS.get(OIL_KEY)||'{}'))}catch(e){return Object.assign({},OIL_FALLBACK)}}
+function oilCacheSet(o){o.at=today();LS.set(OIL_KEY,JSON.stringify(o))}
+function setOilPrice(v){const e=document.getElementById('u_p');if(!e)return;e.value=v;form.price=v;autoFuel();toast('已填入 '+v+' 元/升')}
+function fillOilPrice(){const c=oilCacheGet();
+ const box=document.getElementById('u_oil'),tip=document.getElementById('u_oilt');if(!box)return;
+ const L=[['92号',c.p92],['95号',c.p95]].filter(x=>n(x[1])>0);
+ box.innerHTML=L.map(x=>'<button type="button" class="chip" data-ui="fuelOil" data-p="'+x[1]+'">'+x[0]+' '+x[1]+'</button>').join('')+
+  '<button type="button" class="chip" data-ui="fuelOilGet">↻ 更新油价</button>';
+ tip.innerHTML='神木油价 '+esc(c.date)+'起 · '+esc(c.src||'')+(c.at?'（'+esc(c.at)+'获取）':'（内置）')+
+  ' · <a href="http://youjia.jushipu.com/quanguo/youjia_c419.html" target="_blank" rel="noopener noreferrer" style="color:var(--blue)">核对最新价</a>'}
+function tryOilApi(i){
+ if(i>=OIL_APIS.length)return Promise.reject(0);
+ const a=OIL_APIS[i];
+ return fetch(a.u,Object.assign({headers:{Accept:'application/json'}},a.o||{})).then(r=>r.json())
+  .then(d=>{const x=a.p(d);if(!x||!(n(x.p92)>0))throw 0;return {p92:x.p92,p95:x.p95,date:String(x.date||'').replace(/[^\d-]/g,'').slice(0,10)||today(),src:'联网获取'}})
+  .catch(()=>tryOilApi(i+1));
+}
+function fetchOilPrice(){const tip=document.getElementById('u_oilt');if(tip)tip.innerHTML='正在联网获取陕西油价…';
+ tryOilApi(0).then(o=>{oilCacheSet(o);fillOilPrice();toast('已获取陕西最新油价')})
+.catch(()=>{fillOilPrice();toast('联网获取失败，可对照油价网站手动填写');oilPaste()})}
+const p2_=x=>String(x).padStart(2,'0');
+function oilPaste(){const c=oilCacheGet();
+ openSheet('<h2>手动更新油价</h2>'+
+  '<div class="sub">在「核对最新价」打开的页面复制价格文字，粘到下边点识别，或直接填。</div>'+
+  '<label>整段文字（可选）</label><textarea id="u_oilraw" rows="3" placeholder="如：92号 7.90　95号 8.35　更新 2026-12-11"></textarea>'+
+  '<button class="btn sm" data-ui="oilParse" style="margin-top:8px;width:100%">识别填充</button>'+
+  '<div style="display:flex;gap:7px"><div style="flex:1;min-width:0"><label>92号 元/升</label><input id="u_oilpa" type="number" step="0.01" value="'+c.p92+'"></div>'+
+  '<div style="flex:1;min-width:0"><label>95号 元/升</label><input id="u_oilpb" type="number" step="0.01" value="'+c.p95+'"></div></div>'+
+  '<label>执行日期</label><input id="u_oild" type="date" value="'+esc(c.date||today())+'">'+
+  '<div class="act"><button class="btn" data-act="close">取消</button><button class="btn pri" data-ui="oilPasteOk">保存</button></div>')}
+function oilParse(){const t=document.getElementById('u_oilraw').value||'';
+ const g=re=>{const m=t.match(re);return m?parseFloat(m[1]):''};
+ const p1=g(/92\s*号[^0-9]{0,20}([0-9]+(?:\.[0-9]+)?)/),p2=g(/95\s*号[^0-9]{0,20}([0-9]+(?:\.[0-9]+)?)/),dt=t.match(/(20\d\d)[-年.\/](\d{1,2})[-月.\/](\d{1,2})/);
+ if(p1)document.getElementById('u_oilpa').value=p1;
+ if(p2)document.getElementById('u_oilpb').value=p2;
+ if(dt)document.getElementById('u_oild').value=dt[1]+'-'+p2_(dt[2])+'-'+p2_(dt[3]);
+ if(!p1&&!p2)toast('没识别到，请手动填')}
+function oilPasteOk(){const a=n(document.getElementById('u_oilpa').value),b=n(document.getElementById('u_oilpb').value),d=document.getElementById('u_oild').value;
+ if(!(a>0)||!(b>0)){toast('请填写 92 和 95 的价格');return}
+ oilCacheSet({p92:a,p95:b,date:d||today(),src:'手动更新'});closeSheet();fillOilPrice();toast('油价已更新')}
+
 const UI_ACT={
  homeAll:()=>{const o=HKEYS.every(k=>UI.homeFold[k]!==false);HKEYS.forEach(k=>UI.homeFold[k]=!o);saveUI();render()},
  carAll:()=>{const o=carAllOpen();D.cars.forEach(c=>UI.carOpen[c.id]=!o);saveUI();render()},
- carAdd:()=>editCar(),carEdit:(e,b)=>editCar(b.dataset.id),carDel:(e,b)=>delCar(b.dataset.id),carSave:()=>saveCar(),
+ carAdd:()=>editCar(),carEdit:(e,b)=>editCar(b.dataset.id),carDel:(e,b)=>delCar(b.dataset.id),carSave:()=>saveCar(),carKmInt:(e,x)=>applyInt(+x.dataset.k),
  chkAdd:()=>editCheck(),chkEdit:(e,b)=>editCheck(b.dataset.id),chkDel:(e,b)=>delCheck(b.dataset.id),chkSave:()=>saveCheck(),
  chkCycle:(e,b)=>cycleItem(b.dataset.id,+b.dataset.ix),
  chkItemInp:(e,b)=>{if(form.items)form.items[+b.dataset.ix]=b.value},
@@ -854,7 +942,7 @@ const UI_ACT={
   if(t===undefined||(form.items||[]).includes(t))return;          // 已添加过的项目不重复加入
   form.items=(form.items||[]).concat([t]);renderChkList()},
  fuelList:()=>{UI.fSub='list';render()},fuelDetail:()=>{UI.fSub='detail';render()},
- fuelAdd:()=>editFuel(),fuelSave:()=>saveFuel(),fuelDel:(e,b)=>delFuel(b.dataset.id),
+ oilEdit:()=>oilPaste(),oilParse:()=>oilParse(),oilPasteOk:()=>oilPasteOk(),fuelAdd:()=>editFuel(),fuelOil:(e,b)=>setOilPrice(b.dataset.p),fuelOilGet:()=>fetchOilPrice(),fuelSave:()=>saveFuel(),fuelDel:(e,b)=>delFuel(b.dataset.id),
  cardAdd:()=>editCard(),cardEdit:(e,b)=>editCard(b.dataset.id),cardSave:()=>saveCard(),cardDel:(e,b)=>delCard(b.dataset.id),
  rcAdd:()=>editRecharge(),rcEdit:(e,b)=>editRecharge(b.dataset.id,b.dataset.rid),rcMode:(e,b)=>rcModeSet(b.dataset.m),rcSave:()=>saveRecharge(),
  rcDate:(e,b)=>{form.rc[+b.dataset.ix].date=b.value},rcAmt:(e,b)=>{form.rc[+b.dataset.ix].amt=b.value},
