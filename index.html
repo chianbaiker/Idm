@@ -134,8 +134,7 @@ const AHEAD=15;                      // 到期前多少天提醒
 const BUY={insure:1,maintDate:1};    // 这两项存的是「购买日期」，到期 = 购买日 + 1 年
 const EXP_STATUS=['待报销','已提交','已到账'];
 const GIST_FILE='car-manager-data.json';
-const APP_PW='xl';    
-
+const APP_PW='xl';                 
 const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},
           set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},
           del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
@@ -782,7 +781,7 @@ function pwCheckGo(){
  if(v!==APP_PW){toast('口令不对');el.value='';el.focus();return}
  closeSheet();
  openSheet('<h2 style="justify-content:center">✅ 口令正确</h2>'+
-  '<div id="pw_ok" style="font-size:15px;line-height:1.7;color:#4b576b;padding:4px 2px 10px"><b id="pw_tok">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</b></div>'+
+  '<div id="pw_ok" style="font-size:15px;line-height:1.7;color:#4b576b;padding:4px 2px 10px"><b id="pw_tok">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</b></div>'+
   '<div class="act"><button class="btn" data-act="close">关闭</button><button class="btn pri" data-act="copypw">复制</button></div>');
  syncStatus('✅ 口令验证通过','ok');
 }
