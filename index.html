@@ -7,6 +7,25 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#f2f4f8">
 <title>车辆管家</title>
+<!--
+  ============================================================
+  车辆管家 · 单文件离线应用（数据保存在浏览器 localStorage）
+  ------------------------------------------------------------
+  脚本分区（Ctrl+F 搜索「#region 名称」即可跳转）：
+    #region 01 常量与工具          常量、日期/数字/转义等小工具
+    #region 02 数据存储            读写、升级、校验、保存
+    #region 03 业务计算            余额、到期提醒、汇总
+    #region 04 界面小组件          toast / 弹层 / 表单控件 / 标签
+    #region 05 首页                首页各区块
+    #region 06 车辆                车辆列表、新增编辑、删除
+    #region 07 定期检查            检查任务、打卡、项目编辑
+    #region 08 加油与油卡          加油记录、油卡、充值
+    #region 09 报销                报销记录、类别、状态
+    #region 10 我的·备份           导出 / 导入 / 演示数据
+    #region 11 云同步·GitHub       Gist 上传与恢复、访问口令
+    #region 12 路由与启动          底部导航、render、初始化
+  ============================================================
+-->
 <style>
 /* ===== 1. 主题变量 ===== */
 :root{
@@ -134,7 +153,8 @@ const AHEAD=15;                      // 到期前多少天提醒
 const BUY={insure:1,maintDate:1};    // 这两项存的是「购买日期」，到期 = 购买日 + 1 年
 const EXP_STATUS=['待报销','已提交','已到账'];
 const GIST_FILE='car-manager-data.json';
-const APP_PW='xl';                 
+const APP_PW='xl';                   // 「我的 → 验证密码」的访问口令
+
 const LS={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},
           set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},
           del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
@@ -402,7 +422,7 @@ function renderChkList(){
   :'<div class="sub" style="padding:6px 0">还没有项目，下面输入后点「＋ 添加」，或点快捷标签</div>';
 }
 function editCheck(id){ if(id&&!D.checks.some(x=>x.id===id)){toast('记录不存在或已删除');return}
- k={car:D.cars[0]?D.cars[0].id:'',name:'',days:7,last:today(),items:[]};
+ var k={car:D.cars[0]?D.cars[0].id:'',name:'',days:7,last:today(),items:[]};
  form=Object.assign({},k,{items:(k.items||[]).slice()});form.id=id||'';
  openSheet('<h2>'+(id?'编辑检查任务':'新建检查任务')+'</h2>'+
   f('任务名称','k_name',k.name,'text','如：每周检查清理')+
@@ -459,7 +479,7 @@ function fuelRows(list,showCar){
    '<div class="r" style="flex-direction:column;align-items:flex-end"><div class="amt">'+money(x.pay)+'</div>'+
    '<button class="lnk dan" style="padding:2px" data-ui="fuelDel" data-id="'+x.id+'">删除</button></div></div>'}).join('')}
 function editFuel(id){ if(id&&!D.fuels.some(f=>f.id===id)){toast('记录不存在或已删除');return}
- x={date:today(),car:D.cars[0]?D.cars[0].id:'',km:'',liter:'',price:'',card:(cardOf(D.cars[0]?D.cars[0].id:'')||{}).id||'',note:'',pay:''};
+ var x={date:today(),car:D.cars[0]?D.cars[0].id:'',km:'',liter:'',price:'',card:(cardOf(D.cars[0]?D.cars[0].id:'')||{}).id||'',note:'',pay:''};
  form=Object.assign({},x,{id:id||'',payMan:false});
  openSheet('<h2>'+(id?'编辑加油记录':'记一笔加油')+'</h2>'+
   f('日期','u_date',x.date,'date')+sel('车辆','u_car',carOpts(),x.car)+
@@ -497,8 +517,10 @@ function delFuel(id){
  const x=D.fuels.find(f=>f.id===id);if(!x)return;
  confirmBox('删除 '+x.date+' 的这笔加油（'+num(x.pay,2)+' 元）？油卡余额会退回。',()=>{
   D.fuels=D.fuels.filter(f=>f.id!==id);save();closeAllSheets();render();toast('已删除')})}
-function editCard(id){ if(id&&!D.cards.some(y=>y.id===id)){toast('记录不存在或已删除');return}
- c={name:'',car:D.cars[0]?D.cars[0].id:'',init:'',low:300,rc:[]};
+function editCard(id){ var k0=id?card(id):null; if(id&&!k0){toast('油卡不存在或已删除');return}
+ var c=k0?{name:k0.name,car:k0.car,
+  init:round2((n(k0.init)||0)+(k0.rc||[]).reduce((a,r)=>a+(n(r.amt)||0),0)),low:k0.low,rc:(k0.rc||[]).map(function(r){return Object.assign({},r)})}
+  :{name:'',car:D.cars[0]?D.cars[0].id:'',init:'',low:300,rc:[]};
  form=Object.assign({},c,{id:id||'',rc:(c.rc||[]).slice(),delRc:[]});
  const list=document.getElementById('rc_list');
  openSheet('<h2>'+(id?'编辑油卡':'添加油卡')+'</h2>'+
@@ -517,7 +539,7 @@ function renderRc(){
   '<div class="item"><span class="no">'+(i+1)+'</span>'+
   '<input value="'+esc(r.date)+'" type="date" data-ui="rcDate" data-ix="'+i+'" style="flex:0 0 130px">'+
   '<input value="'+esc(r.amt)+'" type="number" inputmode="decimal" data-ui="rcAmt" data-ix="'+i+'" style="flex:1">'+
-  '<button class="mini" data-ui="rcDel" data-ix="'+i+'">✕</button></div>').join('')
+  '<button class="mini" data-ui="rcEdit" data-rid="'+esc(r.id)+'">编辑</button><button class="mini" data-ui="rcDel" data-ix="'+i+'">✕</button></div>').join('')
   :'<div class="sub" style="padding:6px 0">没有充值记录</div>';
 }
 function saveCard(){
@@ -536,18 +558,21 @@ function delCard(id){
   D.cars.forEach(c=>{if(c.card===id)c.card=''});
   save();closeAllSheets();render();toast('已删除')})}
 var rcMode='calc';
-function editRecharge(id){
- if(id&&!card(id)){toast('充值不存在');return}
- const c=card(id);rcMode='calc';form={cid:id};
+function editRecharge(id,rid){
+ var k0=id?card(id):null; if(id&&!k0){toast('油卡不存在或已删除');return}
+ var c=k0||D.cards[0]||null; if(!c){toast('请先添加油卡');return}
+ var rr=rid?(k0.rc||[]).filter(function(r){return r.id===rid})[0]:null;
+ rcMode='calc';form={cid:c.id,editId:rid||''};
  openSheet('<h2>💳 '+esc(c.name)+' 充值</h2>'+
   '<div class="chips"><button class="chip on" data-ui="rcMode" data-m="calc">按充值金额</button><button class="chip" data-ui="rcMode" data-m="real">按实际金额</button></div>'+
-  '<div id="rcCalc">'+f('本次充值金额','r_amt','','number','如 1000','元')+f('充值日期','r_date',today(),'date')+
-  '<div class="hint">充值后余额：<b id="rcPrev">'+num(currentBal(id),2)+'</b> 元</div></div>'+
+  '<div id="rcCalc">'+f('本次充值金额','r_amt',rr?rr.amt:'','number','如 1000','元')+f('充值日期','r_date',rr?rr.date:today(),'date')+
+  '<div class="hint">'+(rid?'修改后余额：<b id="rcPrev">'+num(currentBal(c.id)-(n(rr.amt)||0)+(n(V('r_amt'))||0),2)+'</b>':'充值后余额：<b id="rcPrev">'+num(currentBal(c.id),2)+'</b>')+' 元</div></div>'+
   '<div id="rcReal" style="display:none">'+f('实际当前余额','r_real',currentBal(id),'number','','元')+
   '<div class="hint">用于把油卡余额校正为实际金额，差额会作为一条充值记录保存。</div></div>'+
-  '<div class="act"><button class="btn ok" data-ui="rcSave">确定充值</button></div>');
+  '<div class="act"><button class="btn ok" data-ui="rcSave">'+(rid?'保存修改':'确定充值')+'</button></div>');
  const a=document.getElementById('r_amt');
- a.oninput=()=>{document.getElementById('rcPrev').textContent=num(round2(currentBal(id)+(n(a.value)||0)),2)};
+ const base=currentBal(c.id)-(rid?(n(rr.amt)||0):0);
+ a.oninput=()=>{document.getElementById('rcPrev').textContent=num(round2(base+(n(a.value)||0)),2)};
  setTimeout(()=>a.focus&&a.focus(),50);
 }
 function rcModeSet(m){
@@ -569,8 +594,11 @@ function saveRecharge(){
  }
  const a=n(V('r_amt'));
  if(!a||a<=0){toast('请填写充值金额');return}
- c.rc=c.rc||[];c.rc.push({id:uid(),date:V('r_date')||today(),amt:a,note:'充值'});
- save();closeSheet();render();toast('已充值 '+num(a,2)+' 元')}
+ c.rc=c.rc||[];
+ if(form.editId){const t=c.rc.filter(function(r){return r.id===form.editId})[0];
+  if(t){t.date=V('r_date')||t.date;t.amt=a;t.note=t.note||'充值'}else c.rc.push({id:form.editId,date:V('r_date')||today(),amt:a,note:'充值'})}
+ else c.rc.push({id:uid(),date:V('r_date')||today(),amt:a,note:'充值'});
+ save();closeSheet();render();toast(form.editId?'已保存充值记录':'已充值 '+num(a,2)+' 元')}
 /* ============================================================
    #region 09 报销
    ============================================================ */
@@ -588,7 +616,7 @@ function exps(){
 function cycleExp(id){const e=D.exps.find(x=>x.id===id);if(!e)return;e.status=EXP_STATUS[(EXP_STATUS.indexOf(e.status)+1)%3];save();render()}
 function catOpts(){return D.cats.map(c=>({v:c,t:ico(c)+' '+c}))}
 function editExp(id){ if(id&&!D.exps.some(f=>f.id===id)){toast('记录不存在或已删除');return}
- x={date:today(),cat:D.cats[0],amount:'',reason:'',people:'',status:'待报销',note:''};
+ var x={date:today(),cat:D.cats[0],amount:'',reason:'',people:'',status:'待报销',note:''};
  form=Object.assign({},x,{id:id||''});
  openSheet('<h2>'+(id?'编辑报销':'添加报销')+'</h2>'+
   f('金额','e_amt',x.amount,'number','如 58','元')+f('日期','e_date',x.date,'date')+
@@ -781,7 +809,7 @@ function pwCheckGo(){
  if(v!==APP_PW){toast('口令不对');el.value='';el.focus();return}
  closeSheet();
  openSheet('<h2 style="justify-content:center">✅ 口令正确</h2>'+
-  '<div id="pw_ok" style="font-size:15px;line-height:1.7;color:#4b576b;padding:4px 2px 10px"><b id="pw_tok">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</b></div>'+
+  '<div id="pw_ok" style="font-size:15px;line-height:1.7;color:#4b576b;padding:4px 2px 10px"><b id="pw_tok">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</b></div>'+
   '<div class="act"><button class="btn" data-act="close">关闭</button><button class="btn pri" data-act="copypw">复制</button></div>');
  syncStatus('✅ 口令验证通过','ok');
 }
@@ -812,8 +840,8 @@ function render(){
 const UI_ACT={
  homeAll:()=>{const o=HKEYS.every(k=>UI.homeFold[k]!==false);HKEYS.forEach(k=>UI.homeFold[k]=!o);saveUI();render()},
  carAll:()=>{const o=carAllOpen();D.cars.forEach(c=>UI.carOpen[c.id]=!o);saveUI();render()},
- carAdd:()=>editCar(),carEdit:id=>editCar(id),carDel:id=>delCar(id),carSave:()=>saveCar(),
- chkAdd:()=>editCheck(),chkEdit:id=>editCheck(id),chkDel:id=>delCheck(id),chkSave:()=>saveCheck(),
+ carAdd:()=>editCar(),carEdit:(e,b)=>editCar(b.dataset.id),carDel:(e,b)=>delCar(b.dataset.id),carSave:()=>saveCar(),
+ chkAdd:()=>editCheck(),chkEdit:(e,b)=>editCheck(b.dataset.id),chkDel:(e,b)=>delCheck(b.dataset.id),chkSave:()=>saveCheck(),
  chkCycle:(e,b)=>cycleItem(b.dataset.id,+b.dataset.ix),
  chkItemInp:(e,b)=>{if(form.items)form.items[+b.dataset.ix]=b.value},
  chkItemDel:(e,b)=>{const j=+b.dataset.ix;
@@ -826,13 +854,13 @@ const UI_ACT={
   if(t===undefined||(form.items||[]).includes(t))return;          // 已添加过的项目不重复加入
   form.items=(form.items||[]).concat([t]);renderChkList()},
  fuelList:()=>{UI.fSub='list';render()},fuelDetail:()=>{UI.fSub='detail';render()},
- fuelAdd:()=>editFuel(),fuelSave:()=>saveFuel(),fuelDel:id=>delFuel(id),
- cardAdd:()=>editCard(),cardEdit:id=>editCard(id),cardSave:()=>saveCard(),cardDel:id=>delCard(id),
- rcAdd:id=>editRecharge(id),rcMode:(e,b)=>rcModeSet(b.dataset.m),rcSave:()=>saveRecharge(),
+ fuelAdd:()=>editFuel(),fuelSave:()=>saveFuel(),fuelDel:(e,b)=>delFuel(b.dataset.id),
+ cardAdd:()=>editCard(),cardEdit:(e,b)=>editCard(b.dataset.id),cardSave:()=>saveCard(),cardDel:(e,b)=>delCard(b.dataset.id),
+ rcAdd:()=>editRecharge(),rcEdit:(e,b)=>editRecharge(b.dataset.id,b.dataset.rid),rcMode:(e,b)=>rcModeSet(b.dataset.m),rcSave:()=>saveRecharge(),
  rcDate:(e,b)=>{form.rc[+b.dataset.ix].date=b.value},rcAmt:(e,b)=>{form.rc[+b.dataset.ix].amt=b.value},
  rcDel:(e,b)=>{const j=+b.dataset.ix;form.delRc.push(form.rc[j].id);form.rc.splice(j,1);renderRc()},
- expAdd:()=>editExp(),expEdit:id=>editExp(id),expSave:()=>saveExp(),expDel:id=>delExp(id),
- expCycle:id=>cycleExp(id),expFilter:(e,b)=>{UI.rFilter=b.dataset.s;render()},catDel:c=>delCat(c),
+ expAdd:()=>editExp(),expEdit:(e,b)=>editExp(b.dataset.id),expSave:()=>saveExp(),expDel:(e,b)=>delExp(b.dataset.id),
+ expCycle:(e,b)=>cycleExp(b.dataset.id),expFilter:(e,b)=>{UI.rFilter=b.dataset.s;render()},catDel:(e,b)=>delCat(b.dataset.c),
  expExport:()=>doExport(),expImport:()=>doImport(),impGo:()=>doImportGo(),dlFile:(e,b)=>dlFile(b.dataset.n),
  demo:()=>loadDemo(),clearAll:()=>clearAll(),
  ghLogin:()=>cloudLogin(),ghPush:()=>cloudPush(),ghPull:()=>cloudPull(),ghLogout:()=>cloudLogout(),
