@@ -18,9 +18,12 @@
 /* ===== 2. 基础 ===== */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
 body{background:var(--bg);color:var(--t1);
  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",system-ui,sans-serif;
- font-size:15px;line-height:1.45;padding-bottom:calc(70px + var(--safe))}
+ font-size:15px;line-height:1.45;
+ padding-bottom:78px;                                   /* 兜底：不支持 env() 的浏览器也不会被底栏挡住 */
+ padding-bottom:calc(78px + env(safe-area-inset-bottom,0px))}
 h2{font-size:19px;margin:2px 0 10px;display:flex;align-items:center;gap:8px}
 h2.one .tt{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 h2.one .sp,h2 .sp{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
@@ -99,15 +102,17 @@ label{display:block;font-size:12.5px;color:var(--t2);margin:9px 0 4px}
 /* ===== 8. 底部导航 ===== */
 #tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;background:rgba(255,255,255,.94);
  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid #e2e7ef;
- padding-bottom:var(--safe);display:flex}
+ padding-bottom:0;padding-bottom:env(safe-area-inset-bottom,0px);display:flex}
 #tabbar .tb{flex:1;border:0;background:none;font-family:inherit;padding:8px 0 7px;color:var(--t2);font-size:10.5px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px}
 #tabbar .tb i{font-style:normal;font-size:21px;line-height:1;filter:grayscale(.55);transition:transform .15s}
 #tabbar .tb.on{color:var(--blue);font-weight:700} #tabbar .tb.on i{filter:none;transform:translateY(-1px) scale(1.08)}
 /* ===== 9. 弹层 ===== */
 #mask{position:fixed;inset:0;background:rgba(15,20,30,.42);z-index:50;display:none}
 #mask.on{display:block}
-#sheet{position:absolute;left:0;right:0;bottom:0;max-height:90vh;overflow:auto;background:#fff;
- border-radius:20px 20px 0 0;padding:16px 15px calc(18px + var(--safe));animation:up .22s ease}
+#sheet{position:absolute;left:0;right:0;bottom:0;max-height:88vh;max-height:88dvh;overflow:auto;
+ -webkit-overflow-scrolling:touch;overscroll-behavior:contain;background:#fff;
+ border-radius:20px 20px 0 0;padding:16px 15px 18px;
+ padding-bottom:calc(18px + env(safe-area-inset-bottom,0px));animation:up .22s ease}
 #sheet[hidden]{display:none}
 @keyframes up{from{transform:translateY(30px);opacity:.4}to{transform:none;opacity:1}}
 .grab{height:16px;margin:-10px 0 2px;display:flex;align-items:center;justify-content:center;cursor:pointer}
@@ -424,19 +429,78 @@ function delCar(id){
    ============================================================ */
 const CHK_CLS={g:['#e4f6ec','var(--green)','600'],r:['#fdeaea','var(--red)','600'],w:['#eef1f6','var(--t2)','400']};
 const CHK_NEXT={w:'g',g:'r',r:'w'};      // 点一下：未检→正常→异常→未检
+function chkDue(k){                      // 按「上次检查 + 周期」算下次和剩余天数
+ const days=n(k.days)||7;
+ if(!k.last)return null;
+ const next=addDays(k.last,days),l=dayDiff(today(),next);
+ if(l==null)return null;
+ let cls='tg',txt='还剩 '+l+' 天';
+ if(l<0){cls='tr';txt='已逾期 '+(-l)+' 天'}
+ else if(l===0){cls='to';txt='今天到期'}
+ else if(l<=2){cls='to';txt='还剩 '+l+' 天'}
+ return {next,cls,txt}
+}
 function checks(){
- let h='<h2>🧹 定期检查<span class="sp"><button class="btn xs pri" data-ui="chkAdd">＋ 新建任务</button></span></h2>';
+ let h='<h2 class="one"><span class="tt">🧹 定期检查</span><span class="sp"><button class="btn xs pri" data-ui="chkUnchk">未检查项</button><button class="btn xs pri" data-ui="chkAdd">＋ 新建任务</button></span></h2>';
  if(!D.checks.length)return h+'<div class="card empty">还没有检查任务</div>';
  D.checks.forEach(k=>{
-  const c=k.car?car(k.car):null,st=k.ist||{};
+  const c=k.car?car(k.car):null,st=k.ist||{},due=chkDue(k);
   h+='<div class="card tight ck">'+
-   '<div class="ckhd"><div class="cktt">'+esc(k.name)+'</div></div>'+
-   '<div class="ckmeta"><span>'+esc(c?(c.plate||c.name):'未指定车辆')+'</span>'+
-    '<span style="margin-left:auto;white-space:nowrap;text-align:right">每 '+num(k.days,0)+' 天 · 上次 '+esc(k.last||'—')+'</span></div>'+
+   '<div class="ckhd"><div class="cktt">'+esc(k.name)+'</div>'+(due?'<span class="tag '+due.cls+'">'+due.txt+'</span>':'')+'</div>'+
+   '<div class="ckmeta" style="flex-wrap:wrap"><span>'+esc(c?(c.plate||c.name):'未指定车辆')+'</span>'+
+    '<span style="margin-left:auto;white-space:nowrap;text-align:right">每 '+num(k.days,0)+' 天 · 上次 '+esc(k.last||'—')+(due?' · 下次 '+esc(due.next):'')+'</span></div>'+
    '<div class="chips">'+(k.items||[]).map((x,j)=>{const s=st[x]||'w',cs=CHK_CLS[s];
      return '<button class="chip" style="background:'+cs[0]+';color:'+cs[1]+';font-weight:'+cs[2]+'" data-ui="chkCycle" data-id="'+k.id+'" data-ix="'+j+'">'+esc(x)+'</button>'}).join('')+'</div>'+
-   '<div class="act"><button class="btn sm" data-ui="chkEdit" data-id="'+k.id+'">✏️ 编辑 / 删除</button></div></div>'});
+   '<div class="act"><button class="btn sm ok" data-ui="chkDone" data-id="'+k.id+'">✅ 确认检查</button>'+
+    '<button class="btn sm" data-ui="chkEdit" data-id="'+k.id+'">✏️ 编辑 / 删除</button></div></div>'});
  return h}
+function confirmChk(id){
+ const k=D.checks.find(x=>x.id===id);if(!k)return;
+ const items=k.items||[],st=k.ist||{};
+ const un=items.filter(x=>(st[x]||'w')==='w').length,bad=items.filter(x=>st[x]==='r').length;
+ const d=today(),nx=addDays(d,n(k.days)||7);
+ let msg='上次检查更新为 '+d+'，下次 '+nx+'。';
+ if(un)msg+=' 还有 '+un+' 项没点检。';
+ if(bad)msg+=' 有 '+bad+' 项异常会保留红色提醒。';
+ confirmBox(msg,()=>{
+  const keep={},snap={};
+  items.forEach(x=>{const s=st[x]||'w';snap[x]=s;if(s==='r')keep[x]='r'});
+  k.last=d;k.lastIst=snap;k.ist=keep;save();closeAllSheets();render();toast('已记录本次检查 '+d)},'确认检查');
+}
+function chkDetail(){                              // 未检查项：上次每个任务里还没点检的项目
+ let h='<h2>🔍 未检查项<span class="sp"><button class="btn xs" data-ui="chkList">← 返回检查</button></span></h2>';
+ if(!D.checks.length)return h+'<div class="card empty">还没有检查任务</div>';
+ const rows=D.checks.map(k=>{
+  const c=k.car?car(k.car):null,items=k.items||[];
+  // 优先用上次「确认检查」时的快照，没确认过的任务就用当前点检状态
+  const st=(k.lastIst&&Object.keys(k.lastIst).length)?k.lastIst:(k.ist||{});
+  const no=items.filter(x=>(st[x]||'w')==='w');
+  const bad=items.filter(x=>st[x]==='r');
+  const ok=items.filter(x=>st[x]==='g');
+  return {k,c,st,no,ok,bad,n:items.length};
+ }).sort((a,b)=>((b.no.length?1:0)-(a.no.length?1:0))||((b.bad.length?1:0)-(a.bad.length?1:0)));   // 有未检查/异常的排前面
+ const tot=rows.reduce((s,r)=>s+r.no.length,0),badTot=rows.reduce((s,r)=>s+r.bad.length,0);
+ h+='<div class="card tight"><div class="row"><div class="m"><div class="t">共 '+rows.length+' 个任务</div></div>'+
+  '<div class="r">'+(tot?'<span class="tag tr">未检查 '+tot+' 项</span>':'<span class="tag tg">全部已检查</span>')+
+  (badTot?'<span class="tag tr">异常 '+badTot+' 项</span>':'')+'</div></div>'+
+  '<div class="sub" style="margin-top:4px">按各任务上一次「确认检查」时的点检情况统计</div></div>';
+ h+=rows.map(r=>{
+  const plate=r.c?(r.c.plate||r.c.name||'车辆'):'未指定车辆';
+  const tag=!r.n?'<span class="tag tb">无项目</span>'
+   :r.no.length?'<span class="tag tr">未检 '+r.no.length+'</span>'
+   :r.bad.length?'<span class="tag tr">异常 '+r.bad.length+'</span>'
+   :'<span class="tag tg">全部已检</span>';
+  let s='<div class="card tight">'+
+   '<div class="row"><div class="m"><div class="t fmname">'+esc(plate)+' <span class="fmplate">'+esc(r.k.name||'定期检查')+'</span></div></div><div class="r">'+tag+'</div></div>'+
+   '<div class="sub" style="margin-top:3px">检查日期：'+esc(r.k.last||'—')+'</div>';
+  if(!r.n)s+='<div class="hint">这个任务还没有检查项目，点「编辑 / 删除」添加</div>';
+  if(r.no.length)s+='<div class="hint" style="background:transparent;border-color:transparent;padding:2px 0"><b style="color:var(--red)">未检查：</b>'+r.no.map(esc).join('、')+'</div>';
+  if(r.bad.length)s+='<div class="hint" style="background:#fde8e8;border:1px solid #f6c9c9"><b style="color:var(--red)">⚠️ 异常 '+r.bad.length+' 项：</b><b style="color:var(--red)">'+r.bad.map(esc).join('、')+'</b></div>';
+  if(r.ok.length)s+='<div class="hint" style="background:#f0faf4"><b style="color:var(--green)">已检查：</b>'+r.ok.map(esc).join('、')+'</div>';
+  return s+'</div>';
+ }).join('');
+ return h;
+}
 function cycleItem(id,j){
  const k=D.checks.find(x=>x.id===id);if(!k||!k.items||!k.items[j])return;
  k.ist=k.ist||{};const it=k.items[j];k.ist[it]=CHK_NEXT[k.ist[it]||'w'];save();render()}
@@ -471,7 +535,7 @@ function saveCheck(){
  Object.assign(k,{name:V('k_name')||'定期检查',car:V('k_car'),days:V('k_days')||7,last:ld||today(),items:it});
  if(!id)D.checks.push(k);
  save();closeSheet();render();toast('已保存')}
-function syncChkItems(){const e=document.getElementById('k_list');if(e&&form.items)e.querySelectorAll('[data-ix]').forEach(i=>{const j=+i.dataset.ix;if(form.items[j]!==undefined)form.items[j]=i.value})}
+function syncChkItems(){const e=document.getElementById('k_list');if(e&&form.items)e.querySelectorAll('input[data-ix]').forEach(i=>{const j=+i.dataset.ix;if(form.items[j]!==undefined)form.items[j]=i.value})}
 function delCheck(id){confirmBox('删除这个检查任务？',()=>{D.checks=D.checks.filter(x=>x.id!==id);save();closeAllSheets();render();toast('已删除')})}
 /* ============================================================
    #region 08 加油与油卡
@@ -505,7 +569,11 @@ function fuelRows(list,showCar){
    '<div class="r" style="flex-direction:column;align-items:flex-end"><div class="amt">'+money(x.pay)+'</div>'+
    '<button class="lnk dan" style="padding:2px" data-ui="fuelDel" data-id="'+x.id+'">删除</button></div></div>'}).join('')}
 function editFuel(id){ if(id&&!D.fuels.some(f=>f.id===id)){toast('记录不存在或已删除');return}
- var x=id?D.fuels.find(f=>f.id===id):{date:today(),car:D.cars[0]?D.cars[0].id:'',km:'',liter:'',price:'',card:(cardOf(D.cars[0]?D.cars[0].id:'')||{}).id||'',note:'',pay:''};
+ var x=id?D.fuels.find(f=>f.id===id):{date:today(),car:D.cars[0]?D.cars[0].id:'',km:'',liter:'',price:'',card:'',note:'',pay:''};
+ if(!id){                                     // 新记录：默认扣车辆绑定的油卡（没绑且只有一张卡时直接用那张）
+  const bc=cardOf(x.car);
+  x.card=bc?bc.id:(D.cards.length===1?D.cards[0].id:'');
+ }
  form=Object.assign({},x,{id:id||'',payMan:!!(id&&x.pay!=null&&n(x.liter)!=null&&n(x.price)!=null&&Math.abs(round2(n(x.liter)*n(x.price))-x.pay)>0.005)});
  openSheet('<h2>'+(id?'编辑加油记录':'记一笔加油')+'</h2>'+
   f('日期','u_date',x.date,'date')+sel('车辆','u_car',carOpts(),x.car)+
@@ -519,6 +587,10 @@ function editFuel(id){ if(id&&!D.fuels.some(f=>f.id===id)){toast('记录不存�
   '<div class="act"><button class="btn pri" data-ui="fuelSave">保存</button></div>'+
   (id?'<div style="height:10px"></div><button class="btn dan" style="width:100%" data-ui="fuelDel" data-id="'+id+'">🗑 删除这笔加油</button>':''));
  ['u_l','u_p','u_cd'].forEach(i=>{const e=document.getElementById(i);if(e)e.oninput=e.onchange=autoFuel});
+ const sc=document.getElementById('u_car');                 // 换车后自动切到该车绑定的油卡
+ if(sc)sc.onchange=()=>{const bc=cardOf(V('u_car')),cd=document.getElementById('u_cd');
+  if(bc&&cd)cd.value=bc.id;
+  autoFuel()};
  const z=document.getElementById('u_pay0');if(z)z.oninput=()=>{form.payMan=true;autoFuel()};
  fillOilPrice();fetchOilPrice();
  autoFuel();
@@ -898,7 +970,7 @@ const TABS=[['home','🏠','首页'],['cars','🚙','车辆'],['checks','🧹','
 function render(){
  closeAllSheets();
  const v=document.getElementById('view');
- v.innerHTML=UI.tab==='home'?home():UI.tab==='cars'?cars():UI.tab==='checks'?checks():UI.tab==='fuels'?(UI.fSub==='detail'?fuelDetail():fuels()):UI.tab==='exps'?exps():mine();
+ v.innerHTML=UI.tab==='home'?home():UI.tab==='cars'?cars():UI.tab==='checks'?(UI.fSub==='detail'?chkDetail():checks()):UI.tab==='fuels'?(UI.fSub==='detail'?fuelDetail():fuels()):UI.tab==='exps'?exps():mine();
  document.querySelectorAll('#tabbar .tb').forEach(b=>b.classList.toggle('on',b.dataset.t===UI.tab));
  v.querySelectorAll('[data-al]').forEach(b=>b.onclick=()=>{const a=allAlerts().find(x=>x.k===b.dataset.al);if(a)a.go()});
  if(UI.tab==='mine'){try{syncInner()}catch(e){}}
@@ -959,7 +1031,8 @@ const UI_ACT={
  carAll:()=>{const o=carAllOpen();D.cars.forEach(c=>UI.carOpen[c.id]=!o);saveUI();render()},
  carAdd:()=>editCar(),carEdit:(e,b)=>editCar(b.dataset.id),carDel:(e,b)=>delCar(b.dataset.id),carSave:()=>saveCar(),carKmInt:(e,x)=>{if(form&&form.applyInt)form.applyInt(+x.dataset.k)},
  chkAdd:()=>editCheck(),chkEdit:(e,b)=>editCheck(b.dataset.id),chkDel:(e,b)=>delCheck(b.dataset.id),chkSave:()=>saveCheck(),
- chkCycle:(e,b)=>cycleItem(b.dataset.id,+b.dataset.ix),
+ chkCycle:(e,b)=>cycleItem(b.dataset.id,+b.dataset.ix),chkDone:(e,b)=>confirmChk(b.dataset.id),
+ chkUnchk:()=>{UI.fSub='detail';render()},chkList:()=>{UI.fSub='list';render()},
  chkItemInp:(e,b)=>{if(form.items)form.items[+b.dataset.ix]=b.value},
  chkItemDel:(e,b)=>{const j=+b.dataset.ix;
   if(form.items&&j>=0&&j<form.items.length)form.items.splice(j,1);renderChkList()},
