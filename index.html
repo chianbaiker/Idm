@@ -543,7 +543,7 @@ function delCheck(id){confirmBox('删除这个检查任务？',()=>{D.checks=D.c
 const carOpts=()=>D.cars.map(c=>({v:c.id,t:cname(c.id)}));
 const cardOpts=()=>D.cards.map(c=>({v:c.id,t:c.name+'（余额 '+num(currentBal(c.id),2)+' 元）'}));
 function fuels(){
- let h='<h2 class="one"><span class="tt">⛽ 加油 / 油卡</span><span class="sp"><button class="btn xs" data-ui="fuelDetail">📋 加油明细</button><button class="btn xs" data-ui="cardAdd">＋ 添加油卡</button><button class="btn xs pri" data-ui="fuelAdd">＋ 记一笔</button></span></h2>';
+ let h='<h2 class="one"><span class="tt">⛽ 加油/油卡</span><span class="sp"><button class="btn xs" data-ui="fuelDetail">📋 明细</button><button class="btn xs" data-ui="cardAdd">＋ 添加油卡</button><button class="btn xs pri" data-ui="fuelAdd">＋ 记一笔</button></span></h2>';
  if(!D.cards.length)return h+'<div class="card empty">还没有油卡，点右上角「＋ 添加油卡」</div>';
  D.cards.forEach(k=>{
   const b=currentBal(k.id),mx=n(k.init)||0,low=n(k.low);
