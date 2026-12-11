@@ -203,7 +203,7 @@ function load(){
 }
 function save(){try{LS.set(K,JSON.stringify(D))}catch(e){toast('保存失败，存储空间可能已满')}}
 /* 折叠状态（只影响显示，独立于业务数据） */
-const UI={homeFold:{alerts:true,fuel:true,exp:true},carOpen:{},chkOpen:{},fSub:'list',rFilter:'全部',tab:'home'};
+const UI={homeFold:{alerts:true,bal:true,fuel:true,exp:true},carOpen:{},chkOpen:{},fSub:'list',rFilter:'全部',tab:'home'};
 try{Object.assign(UI.homeFold,JSON.parse(LS.get('homeFold')||'{}'))}catch(e){}
 try{Object.assign(UI.carOpen,JSON.parse(LS.get('carOpen')||'{}'))}catch(e){}
 const saveUI=()=>{LS.set('homeFold',JSON.stringify(UI.homeFold));LS.set('carOpen',JSON.stringify(UI.carOpen))};
@@ -251,16 +251,16 @@ function allAlerts(){
    const l=dayDiff(t,d);
    if(l==null||l>AHEAD)return;
    out.push({k:'c_'+c.id+'_'+f,txt:(c.name||'车辆')+' · '+nm+(BUY[f]?'(满1年)':'')+(l<0?'已过期 '+(-l)+' 天':l===0?'今天到期':l+' 天后到期'),
-    act:l<0?'tr':'to',go:()=>editCar(c.id)});
+    act:l<0?'tr':'to',cat:'due',go:()=>editCar(c.id)});
   });
 
  D.cars.forEach(c=>{const mk=maintKmTag(c);if(!mk)return;
   const done=n(c.maintKmDone),next=n(c.maintKm);
   const leftKm=Math.round(next-lastKmOf(c,done));
   out.push({k:'c_'+c.id+'_mkm',txt:(c.name||'车辆')+' · 保养里程'+(leftKm<=0?'已超 '+(-leftKm)+' 公里':'还差 '+leftKm+' 公里')+'（目标 '+num(next,0)+' 公里）',
-   act:mk.includes('超')?'tr':'to',go:()=>editCar(c.id)})})});
+   act:mk.includes('超')?'tr':'to',cat:'due',go:()=>editCar(c.id)})})});
  D.cards.forEach(c=>{const b=currentBal(c.id),low=n(c.low);
-  if(b!=null&&low!=null&&b<low)out.push({k:'k_'+c.id,txt:'油卡「'+c.name+'」余额 '+num(b,2)+' 元，低于 '+num(low,2)+' 元',act:'tr',go:()=>editCard(c.id)})});
+  if(b!=null&&low!=null&&b<low)out.push({k:'k_'+c.id,txt:'油卡「'+c.name+'」余额 '+num(b,2)+' 元，低于 '+num(low,2)+' 元',act:'tr',cat:'bal',go:()=>editCard(c.id)})});
  return out}
 function statusTag(st){return '<span class="tag '+({'待报销':'tr','已提交':'to','已到账':'tg'}[st]||'tb')+'">'+esc(st)+'</span>'}
 /* ============================================================
@@ -321,31 +321,34 @@ document.addEventListener('click',e=>{
 /* ============================================================
    #region 05 首页
    ============================================================ */
-const HKEYS=['alerts','fuel','exp'];
+const HKEYS=['alerts','bal','fuel','exp'];
 function home(){
  const al=allAlerts(),fd=[...D.fuels].sort(byDate).slice(0,3),ex=[...D.exps].sort(byDate).slice(0,3);
  const m=today().slice(0,7);
  const fm=D.fuels.filter(x=>String(x.date||'').slice(0,7)===m).reduce((s,x)=>s+(n(x.pay)||0),0);
- const em=D.exps.filter(x=>String(x.date||'').slice(0,7)===m&&x.status!=='已到账').reduce((s,x)=>s+(n(x.amount)||0),0);
+ const emD=D.exps.filter(x=>x.status!=='已到账');                 // 报销未到账：所有还没到账的（待报销 + 已提交）
+ const em=emD.reduce((s,x)=>s+(n(x.amount)||0),0);
  const homeOpen=HKEYS.every(k=>UI.homeFold[k]!==false);
  let h='<h2>🏠 车辆管家<span class="sp"><button class="btn xs" data-ui="homeAll">'+(homeOpen?'▴ 折叠全部':'▾ 展开全部')+'</button></span></h2>';
  h+='<div class="card tight">'+
   row2('🚗 车辆',D.cars.length+' 辆','')+
-  row2('💳 油卡总余额',num(D.cards.reduce((s,c)=>s+(currentBal(c.id)||0),0),2)+' 元','var(--green)')+
   row2('⛽ 本月加油',num(fm,2)+' 元','')+
-  row2('🧾 本月未到账',num(em,2)+' 元','')+'</div>';
- /* 提醒 */
- const over=al.filter(a=>a.act==='tr');
- const alBody=UI.homeFold.alerts!==false?(al.length
-   ?'<div style="margin-top:4px">'+al.map(a=>'<div class="row"><div class="m"><div class="t tag '+a.act+'" style="max-width:100%;overflow:hidden;text-overflow:ellipsis">'+esc(a.txt)+'</div></div><button class="lnk" data-al="'+esc(a.k)+'">去处理</button></div>').join('')+'</div>'
-   :'<div class="sub" style="padding:8px 0 2px">暂无提醒，一切正常 👍</div>'):'';
- h+='<div class="card" data-fold="home" data-key="alerts" style="cursor:pointer">'+foldBtn(UI.homeFold,'alerts','home','🔔 到期与余额提醒'+(over.length?' <span class="tag tr">'+over.length+'</span>':''))+alBody+'</div>';
+  row2('🧾 报销未到账',num(em,2)+' 元'+(emD.length?' <span class="sub">('+emD.length+' 笔)</span>':''),'')+'</div>';
+ /* 提醒：到期 / 余额 分成两张卡 */
+ h+=alertCard('alerts','🔔 到期提醒',al.filter(a=>a.cat!=='bal'),'暂无到期提醒 👍');
+ h+=alertCard('bal','💳 余额提醒',al.filter(a=>a.cat==='bal'),'油卡余额都正常 👍');
  /* 最近加油 / 报销 */
  h+=secCard('fuel','⛽ 最近加油',fd.length?fd.map(x=>'<div class="row"><div class="m"><div class="t">'+esc(x.date)+(x.car?' · '+esc(plateOf(x.car)):'')+'</div></div><div class="r" style="flex-direction:column;align-items:flex-end">'+money(x.pay)+'</div></div>').join(''):'<div class="empty">还没有加油记录，去「加油」记一笔</div>');
  h+=secCard('exp','🧾 最近报销',ex.length?ex.map(x=>'<div class="row"><div class="m"><div class="t">'+esc(ico(x.cat)+' '+x.cat)+(x.reason?' · '+esc(x.reason):'')+'</div><div class="sub">'+esc(x.date)+'</div></div><div class="r">'+money(x.amount)+'</div></div>').join(''):'<div class="empty">还没有报销记录，去「报销」记一笔</div>');
  return h;
  function row2(t,r,c){return '<div class="row"><div class="m"><div class="t">'+t+'</div></div><div class="r"'+(c?' style="color:'+c+'"':'')+'>'+r+'</div></div>'}
  function secCard(k,t,inner){const o=UI.homeFold[k]!==false;return '<div class="card" data-fold="home" data-key="'+k+'" style="cursor:pointer">'+foldBtn(UI.homeFold,k,'home',t)+(o?inner:'')+'</div>'}
+ function alertCard(k,t,list,emptyTxt){
+  const o=UI.homeFold[k]!==false;
+  const body=!o?'':list.length
+    ?'<div style="margin-top:4px">'+list.map(a=>'<div class="row"><div class="m"><div class="t tag '+a.act+'" style="max-width:100%;overflow:hidden;text-overflow:ellipsis">'+esc(a.txt)+'</div></div><button class="lnk" data-al="'+esc(a.k)+'">去处理</button></div>').join('')+'</div>'
+    :'<div class="sub" style="padding:8px 0 2px">'+emptyTxt+'</div>';
+  return '<div class="card" data-fold="home" data-key="'+k+'" style="cursor:pointer">'+foldBtn(UI.homeFold,k,'home',t+(list.length?' <span class="tag '+(list.some(a=>a.act==='tr')?'tr':'to')+'">'+list.length+'</span>':''))+body+'</div>'}
 }
 /* ============================================================
    #region 06 车辆
