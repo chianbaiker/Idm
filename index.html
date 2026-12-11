@@ -172,7 +172,6 @@ function normalize(d){
  if(Array.isArray(d.cats)&&d.cats.length)out.cats=d.cats.filter(Boolean);
  out.updatedAt=d.updatedAt||'';
  const cids=out.cars.map(c=>c.id),cds=out.cards.map(c=>c.id);
- const firstCar=()=>out.cars[0]?out.cars[0].id:'';
  out.cars.forEach(c=>{
   if(!Array.isArray(c.expCats))c.expCats=[];
   if(c.maintKm===''||c.maintKm==null)c.maintKm='';
@@ -180,12 +179,16 @@ function normalize(d){
   if(c.card&&!cds.includes(c.card))c.card='';   // 指向已删除油卡的绑定清掉
  });
  out.cards.forEach(c=>{c.rc=(c.rc||[]).filter(r=>r&&r.id);
-  if(c.car&&!cids.includes(c.car))c.car=firstCar()});
- out.checks.forEach(c=>{if(!cids.includes(c.car))c.car=firstCar();
+  /* 旧版是「油卡上写一辆车」，现在改成「车上写一张卡」，一张卡可以挂多辆车 */
+  if(c.car){const cc=out.cars.filter(x=>x.id===c.car)[0];
+   if(cc&&!cc.card)cc.card=c.id;
+   delete c.car}
+ });
+ out.checks.forEach(c=>{if(c.car&&!cids.includes(c.car))c.car='';
   if(!c.last)c.last=today();
   if(!Array.isArray(c.items)||!c.items.length)c.items=String(c.note||'').split(/[、,，\n;；]+/).map(s=>s.trim()).filter(Boolean);
   c.ist=c.ist||{}});
- out.fuels.forEach(x=>{if(!cids.includes(x.car))x.car=firstCar();
+ out.fuels.forEach(x=>{if(!x.car||!cids.includes(x.car))x.car='';   // 车没了就置空，不再挂到别的车上
   if(x.card&&!cds.includes(x.card))x.card='';
   if(!(n(x.pay)>0))x.pay=round2((n(x.liter)||0)*(n(x.price)||0))});
  out.exps.forEach(x=>{if(!EXP_STATUS.includes(x.status))x.status='待报销';
@@ -203,7 +206,7 @@ function load(){
 }
 function save(){try{LS.set(K,JSON.stringify(D))}catch(e){toast('保存失败，存储空间可能已满')}}
 /* 折叠状态（只影响显示，独立于业务数据） */
-const UI={homeFold:{alerts:true,bal:true,fuel:true,exp:true},carOpen:{},chkOpen:{},fSub:'list',rFilter:'全部',tab:'home'};
+const UI={homeFold:{alerts:true,bal:true,fuel:true,exp:true},carOpen:{},chkOpen:{},fSub:'list',fuelCard:'',rFilter:'全部',tab:'home'};
 try{Object.assign(UI.homeFold,JSON.parse(LS.get('homeFold')||'{}'))}catch(e){}
 try{Object.assign(UI.carOpen,JSON.parse(LS.get('carOpen')||'{}'))}catch(e){}
 const saveUI=()=>{LS.set('homeFold',JSON.stringify(UI.homeFold));LS.set('carOpen',JSON.stringify(UI.carOpen))};
@@ -214,7 +217,7 @@ const car=id=>D.cars.find(c=>c.id===id);
 const card=id=>D.cards.find(c=>c.id===id);
 const cname=id=>{const c=car(id);return c?(c.name||'车辆')+(c.plate?' '+c.plate:''):'—'};
 const plateOf=id=>{const c=car(id);return c?(c.plate||c.name||'车辆'):'—'};
-function cardOf(cid){const c=car(cid);if(c&&c.card&&card(c.card))return card(c.card);return D.cards.find(x=>x.car===cid)||null}
+function cardOf(cid){const c=car(cid);const k=c&&c.card?card(c.card):null;return k||null}   // 一辆车只认一张卡
 const dueOf=(f,c)=>BUY[f]?addYears(c[f],1):c[f];     // 到期日
 function currentBal(id){const c=card(id);if(!c)return null;
  let b=n(c.init)||0;
@@ -260,7 +263,7 @@ function allAlerts(){
   out.push({k:'c_'+c.id+'_mkm',txt:(c.name||'车辆')+' · 保养里程'+(leftKm<=0?'已超 '+(-leftKm)+' 公里':'还差 '+leftKm+' 公里')+'（目标 '+num(next,0)+' 公里）',
    act:mk.includes('超')?'tr':'to',cat:'due',go:()=>editCar(c.id)})})});
  D.cards.forEach(c=>{const b=currentBal(c.id),low=n(c.low);
-  if(b!=null&&low!=null&&b<low)out.push({k:'k_'+c.id,txt:'油卡「'+c.name+'」余额 '+num(b,2)+' 元，低于 '+num(low,2)+' 元',act:'tr',cat:'bal',go:()=>editCard(c.id)})});
+  if(b!=null&&low>0&&b<low)out.push({k:'k_'+c.id,txt:'油卡「'+c.name+'」余额 '+num(b,2)+' 元，低于 '+num(low,2)+' 元',act:'tr',cat:'bal',go:()=>editCard(c.id)})});
  return out}
 function statusTag(st){return '<span class="tag '+({'待报销':'tr','已提交':'to','已到账':'tg'}[st]||'tb')+'">'+esc(st)+'</span>'}
 /* ============================================================
@@ -392,7 +395,7 @@ function editCar(id){
    '</div>'+
   f('下次保养里程数','c_km',c.maintKm,'number','上次保养 + 保养间隔','公里')+
   '<div class="hint" id="c_km_hint"></div>'+
-  sel('绑定油卡','c_card',[{v:'',t:'不绑定'}].concat(cardOpts()),c.card)+
+  sel('绑定油卡（一辆车只能用一张）','c_card',[{v:'',t:'不绑定'}].concat(cardOpts()),c.card)+
   '<div class="act"><button class="btn pri" data-ui="carSave">保存</button></div>'+
   (id?'<div style="height:10px"></div><button class="btn dan" style="width:100%" data-ui="carDel" data-id="'+id+'">🗑 删除此车</button>':''));
  const kmDone=document.getElementById('c_kmdone'),kmNext=document.getElementById('c_km');
@@ -412,19 +415,17 @@ function dueHint(v,lb){if(!v)return '填'+lb+'购买日期后，这里会显示�
 function saveCar(){
  const id=form&&form.id,c=id?car(id):{id:uid(),expCats:[]};if(id&&!c){toast('车辆不存在');return}
  const nm=V('c_name');if(!nm){toast('请填写车辆名称');return}
+ const cardId=V('c_card');
  Object.assign(c,{name:nm,plate:V('c_plate'),insurer:V('c_ins'),insure:V('c_id'),inspect:V('c_ck'),
-  maintDate:V('c_md'),maintKmDone:V('c_kmdone'),maintKm:V('c_km'),card:V('c_card')});
+  maintDate:V('c_md'),maintKmDone:V('c_kmdone'),maintKm:V('c_km'),card:cardId});
  if(!id){UI.carOpen[c.id]=true;D.cars.push(c)}
  save();closeSheet();render();toast('已保存')}
 function delCar(id){
  const c=car(id);if(!c)return;
- const ks=D.cards.filter(x=>x.car===id),kset=ks.map(k=>k.id);
- const fu=D.fuels.filter(x=>x.car===id||kset.includes(x.card)).length;
- confirmBox('删除「'+cname(id)+'」？'+(ks.length?'绑定的油卡「'+ks.map(k=>k.name).join('、')+'」':'')+(ks.length?'及':'')+'其充值、加油记录、检查任务'+(fu?'（'+fu+' 笔加油）':'')+'会一起删除，无法恢复。',()=>{
-  D.cards=D.cards.filter(x=>!kset.includes(x.id));
-  D.cars.forEach(x=>{if(kset.includes(x.card))x.card=''});   // 其他车指向被删卡的指针一起清掉
+ const fu=D.fuels.filter(x=>x.car===id).length,ck=D.checks.filter(x=>x.car===id).length;
+ confirmBox('删除「'+cname(id)+'」？'+(ck?'它的 '+ck+' 个检查任务会一起删除；':'')+(fu?'这辆车的 '+fu+' 笔加油记录会保留；':'')+'油卡不会被删除，只是不再挂在这辆车上。',()=>{
   D.cars=D.cars.filter(x=>x.id!==id);
-  D.fuels=D.fuels.filter(x=>x.car!==id&&!kset.includes(x.card));
+  D.fuels.forEach(x=>{if(x.car===id)x.car=''});       // 加油记录留着，只是不再归属这辆车
   D.checks=D.checks.filter(x=>x.car!==id);
   delete UI.carOpen[id];saveUI();save();closeAllSheets();render();toast('已删除')})}
 /* ============================================================
@@ -549,21 +550,35 @@ function fuels(){
  let h='<h2 class="one"><span class="tt">⛽ 加油/油卡</span><span class="sp"><button class="btn xs" data-ui="fuelDetail">📋 明细</button><button class="btn xs" data-ui="cardAdd">＋ 添加油卡</button><button class="btn xs pri" data-ui="fuelAdd">＋ 记一笔</button></span></h2>';
  if(!D.cards.length)return h+'<div class="card empty">还没有油卡，点右上角「＋ 添加油卡」</div>';
  D.cards.forEach(k=>{
-  const b=currentBal(k.id),mx=n(k.init)||0,low=n(k.low);
+  const b=currentBal(k.id),mx=n(k.init)||0,low=n(k.low)>0?n(k.low):null;
   const rc=(k.rc||[]).reduce((s,r)=>s+(n(r.amt)||0),0);
   const fu=D.fuels.filter(x=>x.card===k.id).reduce((s,x)=>s+(n(x.pay)||0),0);
+  const bound=D.cars.filter(c=>c.card===k.id).map(c=>cname(c.id));
   h+='<div class="card tight"><div class="row"><div class="m"><div class="t">💳 油卡余额</div></div><button class="lnk" data-ui="cardEdit" data-id="'+k.id+'">编辑</button></div>'+
-   '<div class="balbox'+(low!=null&&b!=null&&b<low?' low':'')+'"><div class="l"><div class="nm">'+esc(k.name)+'</div><div class="car">🚗 '+esc(k.car?cname(k.car):'未绑定车辆')+'</div></div>'+
+   '<div class="balbox'+(low!=null&&b!=null&&b<low?' low':'')+'"><div class="l"><div class="nm">'+esc(k.name)+'</div><div class="car">🚗 '+esc(bound.length?bound.join('、'):'未绑定车辆')+'</div></div>'+
    '<div class="rt"><div class="amt">'+num(b,2)+'</div>'+(low!=null?'<div class="wn">低于 '+num(low,0)+' 元时提醒</div>':'')+'</div></div>'+
    '<div class="bar"><i style="width:'+Math.max(0,Math.min(100,mx?b/mx*100:0))+'%"></i></div>'+
    '<div class="foot"><span>充值记录 '+num(round2(n(k.init)+rc),2)+' 元</span><span>加油消费 '+num(fu,2)+' 元</span></div>'+
    '<div class="act"><button class="btn ok sm" data-ui="rcAdd" data-id="'+k.id+'">＋ 油卡充值</button></div></div>'});
  return h}
-function fuelDetail(){
- const fd=[...D.fuels].sort(byDate),all=fd.reduce((s,x)=>s+(n(x.pay)||0),0);
- return '<h2>📋 加油明细<span class="sp"><button class="btn xs" data-ui="fuelList">← 返回加油</button></span></h2>'+
-  '<div class="card tight"><div class="row"><div class="m"><div class="t">共 '+fd.length+' 笔</div></div><div class="r">消费合计 '+money(all)+'</div></div></div>'+
-  '<div class="card">'+(fd.length?fuelRows(fd,true):'<div class="empty">还没有加油记录</div>')+'</div>'}
+function fuelDetail(){                        // 加油明细：一张油卡一个按钮，点开看这张卡的记录和本月统计
+ let h='<h2>📋 加油明细<span class="sp"><button class="btn xs" data-ui="fuelList">← 返回加油</button></span></h2>';
+ const cash=D.fuels.filter(x=>!x.card||!card(x.card));       // 没用油卡的记录，单独一个入口，免得看不见删不掉
+ const tabs=D.cards.map(k=>({id:k.id,name:k.name})).concat(cash.length?[{id:'__none',name:'现金'}]:[]);
+ if(!tabs.length)return h+'<div class="card empty">还没有油卡，先返回加油页添加油卡</div>';
+ if(!tabs.some(t=>t.id===UI.fuelCard))UI.fuelCard=tabs[0].id;
+ const cid=UI.fuelCard,isCash=cid==='__none',k=isCash?null:card(cid),m=today().slice(0,7);
+ const list=(isCash?cash:D.fuels.filter(x=>x.card===cid)).sort(byDate);
+ const ml=list.filter(x=>String(x.date||'').slice(0,7)===m);
+ const mSum=ml.reduce((s,x)=>s+(n(x.pay)||0),0),allSum=list.reduce((s,x)=>s+(n(x.pay)||0),0);
+ h+='<div class="chips" style="margin-bottom:10px">'+tabs.map(x=>
+  '<button class="chip'+(x.id===cid?' on':'')+'" data-ui="fuelCard" data-id="'+x.id+'">'+esc(x.name)+'</button>').join('')+'</div>';
+ h+='<div class="card tight">'+
+  '<div class="row"><div class="m"><div class="t">'+(isCash?'💵 现金 ':'💳 '+esc(k.name))+'</div><div class="sub">'+(isCash?'':'余额 '+num(currentBal(cid),2)+' 元')+'</div></div><div class="r">本月 <b>'+ml.length+'</b> 笔</div></div>'+
+  '<div class="row"><div class="m"><div class="t">本月消费</div></div><div class="r">'+money(mSum)+'</div></div>'+
+  '<div class="row"><div class="m"><div class="t">累计消费</div></div><div class="r"><span class="sub">'+list.length+' 笔 · </span>'+money(allSum)+'</div></div></div>';
+ h+='<div class="card">'+(list.length?fuelRows(list,true):'<div class="empty">'+(isCash?'没有不用油卡的记录':'这张卡还没有加油记录')+'</div>')+'</div>';
+ return h}
 function fuelRows(list,showCar){
  return list.map(x=>{const k=card(x.card);
   return '<div class="fr"><div class="m"><div class="t"><b>'+esc(x.date)+'</b>'+(showCar&&x.car?' · '+esc(plateOf(x.car)):'')+'</div>'+
@@ -585,14 +600,14 @@ function editFuel(id){ if(id&&!D.fuels.some(f=>f.id===id)){toast('记录不存�
   '<div class="hint">本次支付金额 = 加油量 × 油价，油卡余额 = 油卡余额 − 本次支付金额，均为自动计算。</div>'+
   '<div class="row"><div class="m"><div class="t">本次支付金额</div></div><div class="r" id="u_pay" style="color:var(--blue);font-size:17px">—</div></div>'+
   '<div class="row"><div class="m"><div class="t">加油后油卡余额</div></div><div class="r" id="u_prev" style="color:var(--green);font-size:17px">—</div></div>'+
-  sel('扣款油卡','u_cd',[{v:'',t:'不用油卡 / 现金'}].concat(cardOpts()),x.card)+f('里程数','u_km',x.km,'number','可选','公里')+f('备注','u_nt',x.note,'text','可选')+
+  sel('扣款油卡','u_cd',[{v:'',t:'用现金'}].concat(cardOpts()),x.card)+f('里程数','u_km',x.km,'number','可选','公里')+f('备注','u_nt',x.note,'text','可选')+
   f('本次金额（可手改，留空自动算）','u_pay0',id&&x.pay!=null?x.pay:'','number','实付金额','元')+
   '<div class="act"><button class="btn pri" data-ui="fuelSave">保存</button></div>'+
   (id?'<div style="height:10px"></div><button class="btn dan" style="width:100%" data-ui="fuelDel" data-id="'+id+'">🗑 删除这笔加油</button>':''));
  ['u_l','u_p','u_cd'].forEach(i=>{const e=document.getElementById(i);if(e)e.oninput=e.onchange=autoFuel});
  const sc=document.getElementById('u_car');                 // 换车后自动切到该车绑定的油卡
  if(sc)sc.onchange=()=>{const bc=cardOf(V('u_car')),cd=document.getElementById('u_cd');
-  if(bc&&cd)cd.value=bc.id;
+  if(cd)cd.value=bc?bc.id:'';
   autoFuel()};
  const z=document.getElementById('u_pay0');if(z)z.oninput=()=>{form.payMan=true;autoFuel()};
  fillOilPrice();fetchOilPrice();
@@ -622,13 +637,17 @@ function delFuel(id){
  confirmBox('删除 '+x.date+' 的这笔加油（'+num(x.pay,2)+' 元）？油卡余额会退回。',()=>{
   D.fuels=D.fuels.filter(f=>f.id!==id);save();closeAllSheets();render();toast('已删除')})}
 function editCard(id){ var k0=id?card(id):null; if(id&&!k0){toast('油卡不存在或已删除');return}
- var c=k0?{name:k0.name,car:k0.car,
+ var c=k0?{name:k0.name,cars:D.cars.filter(x=>x.card===k0.id).map(x=>x.id),
   init:round2(currentBal(k0.id)),low:k0.low,rc:(k0.rc||[]).map(function(r){return Object.assign({},r)})}
-  :{name:'',car:D.cars[0]?D.cars[0].id:'',init:'',low:300,rc:[]};
- form=Object.assign({},c,{id:id||'',rc:(c.rc||[]).slice(),delRc:[]});
+  :{name:'',cars:[],init:'',low:300,rc:[]};
+ form=Object.assign({},c,{id:id||'',rc:(c.rc||[]).slice(),cars:(c.cars||[]).slice(),delRc:[]});
  form._rc0=id?rcSum(k0.rc):0;   // 打开时充值记录合计，用于同步余额
  openSheet('<h2>'+(id?'编辑油卡':'添加油卡')+'</h2>'+
-  f('油卡名称','d_name',c.name,'text','如：主油卡')+sel('绑定车辆','d_car',carOpts(),c.car)+
+  f('油卡名称','d_name',c.name,'text','如：主油卡')+
+  '<label>绑定车辆（可多选，一张卡能给几辆车用）</label>'+
+  '<div class="chips" id="d_cars">'+(D.cars.length?D.cars.map(x=>
+   '<button type="button" class="chip'+(c.cars.includes(x.id)?' on':'')+'" data-ui="cardCar" data-id="'+x.id+'">'+esc(x.plate||x.name||'车辆')+'</button>').join('')
+   :'<span class="sub">还没有车辆</span>')+'</div>'+
   f(id?'当前余额（直接改数字可校正）':'初始余额','d_init',c.init,'number','如 2000','元')+
   (id?'<div class="hint">直接改这里的数字即可校正余额；充值请点卡片上的「＋ 油卡充值」。</div>':'')+
   f('余额低于多少提醒','d_low',c.low,'number','300','元')+
@@ -643,7 +662,7 @@ function renderRc(){
   '<div class="item"><span class="no">'+(i+1)+'</span>'+
   '<input value="'+esc(r.date)+'" type="date" data-ui="rcDate" data-ix="'+i+'" style="flex:0 0 130px">'+
   '<input value="'+esc(r.amt)+'" type="number" inputmode="decimal" data-ui="rcAmt" data-ix="'+i+'" style="flex:1">'+
-  '<button class="mini" data-ui="rcEdit" data-id="'+esc(form.id)+'" data-rid="'+esc(r.id)+'">编辑</button><button class="mini" data-ui="rcDel" data-ix="'+i+'">✕</button></div>').join('')
+  '<button class="mini" data-ui="rcEdit" data-id="'+esc(form.id)+'" data-rid="'+esc(r.id)+'" style="background:#eef1f6;color:var(--blue)">编辑</button><button class="mini" data-ui="rcDel" data-ix="'+i+'">✕</button></div>').join('')
   :'<div class="sub" style="padding:6px 0">没有充值记录</div>';
 }
 function syncRcBal(){      // 充值记录被改动时，让「当前余额」跟着走，避免保存时被校正抵消
@@ -666,22 +685,17 @@ function saveCard(){
   const diff=round2(target-round2(currentBal(id)));
   if(Math.abs(diff)>=0.005){c.rc.push({id:uid(),date:today(),amt:diff,note:'余额校正'})}
  }
- const oldCar=c.car;
- Object.assign(c,{name:nm,car:V('d_car'),low:V('d_low')});
- if(!id){
-  c.init=round2(target);D.cards.push(c);
-  if(c.car){const cc=car(c.car);if(cc&&!cc.card)cc.card=c.id}
- }else if(oldCar&&oldCar!==c.car){
-  /* 改绑车辆：先清掉旧指针，再绑到新车，避免一辆车显示两张卡 */
-  D.cars.forEach(x=>{if(x.card===c.id)x.card=''});
-  if(c.car){const cc=car(c.car);if(cc)cc.card=c.id}
- }
+ Object.assign(c,{name:nm,low:V('d_low')});
+ delete c.car;                                  // 旧字段「卡上写一辆车」不再使用
+ const pick=new Set(form.cars||[]);
+ if(!id){c.init=round2(target);D.cards.push(c)}
+ D.cars.forEach(cc=>{if(pick.has(cc.id))cc.card=c.id;else if(cc.card===c.id)cc.card=''});   // 勾了哪几辆车就绑哪几辆
  save();closeSheet();render();toast('已保存')}
 function delCard(id){
  const k=card(id);if(!k)return;
  const fu=D.fuels.filter(x=>x.card===id).length;
- confirmBox('删除油卡「'+k.name+'」？'+(fu?'它的 '+fu+' 笔加油记录会保留，但不再计入任何油卡余额。':'相关充值记录会一起删除。'),()=>{
-  D.fuels.forEach(x=>{if(x.card===id)x.card=''});
+ confirmBox('删除油卡「'+k.name+'」？'+(fu?'这张卡上的 '+fu+' 笔加油记录会一起删除；':'')+'绑它的车辆会变成未绑定。无法恢复。',()=>{
+  D.fuels=D.fuels.filter(x=>x.card!==id);        // 删卡才删这张卡的加油记录
   D.cards=D.cards.filter(x=>x.id!==id);
   D.cars.forEach(c=>{if(c.card===id)c.card=''});
   save();closeAllSheets();render();toast('已删除')})}
@@ -712,6 +726,15 @@ function rcModeSet(m){
  document.getElementById('rcCalc').style.display=m==='calc'?'':'none';
  document.getElementById('rcReal').style.display=m==='real'?'':'none';
 }
+function rcDone(){                 // 充值保存后的收尾：下面还压着「编辑油卡」时只关这一层，别把没保存的改动冲掉
+ if(SHEET.length>1){
+  const id=RC.cid;closeSheet();
+  const c=card(id);
+  if(c&&form&&form.id===id){form.rc=(c.rc||[]).map(function(r){return Object.assign({},r)});
+   form._rc0=rcSum(form.rc);renderRc();syncRcBal()}
+  return;
+ }
+ closeAllSheets();render()}
 function saveRecharge(){
  const id=RC.cid,c=card(id);if(!c)return;
  if(rcMode==='real'){
@@ -725,12 +748,12 @@ function saveRecharge(){
    const diff=round2(r-(currentBal(id)-old));
    if(t){t.amt=diff;t.note=t.note||'充值'}
    else c.rc.push({id:RC.editId,date:today(),amt:diff,note:'充值'});
-   save();closeSheet();render();toast('已保存充值记录');return;
+   save();rcDone();toast('已保存充值记录');return;
   }
   const diff=round2(r-currentBal(id));
   if(Math.abs(diff)<0.005){closeSheet();toast('余额没有变化');return}
   c.rc.push({id:uid(),date:today(),amt:diff,note:'余额校正'});
-  save();closeSheet();render();toast((diff>0?'余额已增加 ':'余额已扣减 ')+num(Math.abs(diff),2)+' 元');return;
+  save();rcDone();toast((diff>0?'余额已增加 ':'余额已扣减 ')+num(Math.abs(diff),2)+' 元');return;
  }
  const a=n(V('r_amt'));
  if(!a||a<=0){toast('请填写充值金额');return}
@@ -738,7 +761,7 @@ function saveRecharge(){
  if(RC.editId){const t=c.rc.filter(function(r){return r.id===RC.editId})[0];
   if(t){t.date=V('r_date')||t.date;t.amt=a;t.note=t.note||'充值'}else c.rc.push({id:RC.editId,date:V('r_date')||today(),amt:a,note:'充值'})}
  else c.rc.push({id:uid(),date:V('r_date')||today(),amt:a,note:'充值'});
- save();closeSheet();render();toast(RC.editId?'已保存充值记录':'已充值 '+num(a,2)+' 元')}
+ save();rcDone();toast(RC.editId?'已保存充值记录':'已充值 '+num(a,2)+' 元')}
 /* ============================================================
    #region 09 报销
    ============================================================ */
@@ -827,7 +850,7 @@ function doImportGo(){
 function seedDemo(){
  const c={id:uid(),name:'公司公务车',plate:'陕K·A12345',insurer:'人保财险',
   insure:addDays(today(),-20),inspect:addDays(today(),40),maintDate:addDays(today(),-355),maintKmDone:33000,maintKm:38000,expCats:[]};
- const k={id:uid(),name:'主油卡',car:c.id,init:2000,low:300,rc:[{id:uid(),date:today(),amt:2000,note:'充值'}]};
+ const k={id:uid(),name:'主油卡',init:0,low:300,rc:[{id:uid(),date:today(),amt:2000,note:'充值'}]};
  c.card=k.id;
  D=normalize({cars:[c],cards:[k],
   checks:[{id:uid(),car:c.id,name:'车辆定期检查清理',days:7,last:addDays(today(),-7),items:DEF_CHKS.slice()}],
@@ -1046,9 +1069,13 @@ const UI_ACT={
  chkItemQuick:(e,b)=>{const t=quickChks()[+b.dataset.ix];
   if(t===undefined||(form.items||[]).includes(t))return;          // 已添加过的项目不重复加入
   form.items=(form.items||[]).concat([t]);renderChkList()},
- fuelList:()=>{UI.fSub='list';render()},fuelDetail:()=>{UI.fSub='detail';render()},
+ fuelList:()=>{UI.fSub='list';render()},fuelDetail:()=>{UI.fSub='detail';UI.fuelCard=UI.fuelCard||(D.cards[0]?D.cards[0].id:'');render()},
+ fuelCard:(e,b)=>{UI.fuelCard=b.dataset.id;render()},
  oilEdit:()=>oilPaste(),oilParse:()=>oilParse(),oilPasteOk:()=>oilPasteOk(),fuelAdd:()=>editFuel(),fuelOil:(e,b)=>setOilPrice(b.dataset.p),fuelOilGet:()=>fetchOilPrice(),fuelSave:()=>saveFuel(),fuelDel:(e,b)=>delFuel(b.dataset.id),
  cardAdd:()=>editCard(),cardEdit:(e,b)=>editCard(b.dataset.id),cardSave:()=>saveCard(),cardDel:(e,b)=>delCard(b.dataset.id),
+ cardCar:(e,b)=>{const id=b.dataset.id;form.cars=form.cars||[];
+  if(form.cars.indexOf(id)>=0){form.cars=form.cars.filter(x=>x!==id);b.classList.remove('on')}
+  else{form.cars.push(id);b.classList.add('on')}},
  rcAdd:(e,b)=>editRecharge(b.dataset.id),rcEdit:(e,b)=>editRecharge(b.dataset.id,b.dataset.rid),rcMode:(e,b)=>rcModeSet(b.dataset.m),rcSave:()=>saveRecharge(),
  rcDate:(e,b)=>{const j=+b.dataset.ix;if(!form||!form.rc||!form.rc[j])return;form.rc[j].date=b.value;syncRcBal()},
  rcAmt:(e,b)=>{const j=+b.dataset.ix;if(!form||!form.rc||!form.rc[j])return;form.rc[j].amt=b.value;syncRcBal()},
